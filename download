@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local database (recreated and re-seeded automatically)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Secrets — never commit
+.streamlit/secrets.toml
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

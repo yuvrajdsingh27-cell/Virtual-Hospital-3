@@ -1,0 +1,9 @@
+streamlit>=1.60
+pandas>=2.1
+plotly>=5.20
+fpdf2>=2.8
+requests>=2.31
+tzdata>=2024.1
+cryptography>=42
+psycopg[binary]>=3.2
+psycopg-pool>=3.2
