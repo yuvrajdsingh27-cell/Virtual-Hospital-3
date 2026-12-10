@@ -126,9 +126,11 @@ def open_row(row: dict) -> dict:
 
 
 def open_frame(df):
+    from pandas.api.types import is_object_dtype, is_string_dtype
+
     for col in df.columns:
-        if df[col].dtype == object:
-            s = df[col]
+        s = df[col]
+        if is_object_dtype(s.dtype) or is_string_dtype(s.dtype):  # pandas 3 uses a "str" dtype for text
             if s.map(lambda v: (isinstance(v, str) and v.startswith(PREFIX))
                      or (isinstance(v, (bytes, bytearray)) and bytes(v[:5]) == BPREFIX)).any():
                 df[col] = s.map(open_value)

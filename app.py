@@ -1,7 +1,9 @@
 """CareSphere — premium telemedicine portal built with Streamlit.
 
 Run locally:   streamlit run app.py
-Deploy:        push to GitHub → share.streamlit.io → New app → app.py
+Deploy:        Streamlit Community Cloud (settings in Secrets), or Render:
+               start command  streamlit run app.py --server.port $PORT --server.address 0.0.0.0
+               settings in a Secret File named secrets.toml (same text as Streamlit Secrets)
 """
 from __future__ import annotations
 
@@ -10,7 +12,32 @@ from pathlib import Path
 
 import streamlit as st
 
-import core_config as config
+
+def _load_secret_file() -> str | None:
+    """Hosts such as Render keep settings in a secret file at /etc/secrets/secrets.toml.
+    Its values are used exactly like Streamlit Secrets. Returns an error message if the file can't be read."""
+    import os
+
+    path = Path("/etc/secrets/secrets.toml")
+    if not path.is_file():
+        return None
+    try:
+        import tomllib
+
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # usually a missing quote
+        return f"The secrets.toml file has a mistake ({type(exc).__name__}). Check that every value is in quotes."
+    for key, value in data.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        if isinstance(value, (str, int, float)) and not os.environ.get(key):
+            os.environ[key] = str(value)
+    return None
+
+
+_SECRET_FILE_ERROR = _load_secret_file()
+
+import core_config as config  # noqa: E402  (must come after the secret file is loaded)
 
 if not config.DEMO_MODE:
     # visitors see a plain "something went wrong" instead of code details (full errors stay in the app logs)
@@ -25,6 +52,8 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+if _SECRET_FILE_ERROR:
+    st.error(_SECRET_FILE_ERROR, icon=":material/key_off:")
 
 import core_auth as auth  # noqa: E402
 import core_comms as comms  # noqa: E402
