@@ -45,17 +45,43 @@ def _hero() -> None:
     )
 
 
+def _two_step_form() -> None:
+    st.markdown("#### Two-step verification")
+    st.caption("Open your authenticator app and enter the current 6-digit code. "
+               "Lost your phone? Enter one of your backup codes instead.")
+    with st.form("twofa_form", border=False):
+        code = st.text_input("6-digit code (or a backup code)", placeholder="123456", max_chars=20)
+        c1, c2 = st.columns([2, 1])
+        go = c1.form_submit_button("Verify & sign in", type="primary", width="stretch", icon=":material/verified:")
+        back = c2.form_submit_button("Cancel", width="stretch")
+    if back:
+        auth.cancel_2fa()
+        st.rerun()
+    if go:
+        status, msg = auth.complete_2fa(code)
+        if status == "ok":
+            st.toast(msg, icon="👋")
+            st.rerun()
+        st.error(msg)
+
+
 def _sign_in() -> None:
+    if auth.pending_2fa():
+        _two_step_form()
+        return
     with st.form("login_form", border=False):
         email = st.text_input("Email", placeholder="you@example.com")
         password = st.text_input("Password", type="password", placeholder="••••••••")
         submitted = st.form_submit_button("Sign in", type="primary", width="stretch", icon=":material/login:")
     if submitted:
-        ok, msg = auth.login(email, password)
-        if ok:
+        status, msg = auth.login(email, password)
+        if status == "ok":
             st.toast(msg, icon="👋")
             st.rerun()
-        st.error(msg)
+        elif status == "2fa":
+            st.rerun()
+        else:
+            st.error(msg)
 
     if not config.DEMO_MODE:
         if db.setup_complete():
@@ -68,10 +94,11 @@ def _sign_in() -> None:
     icons = {"Patient": ":material/person:", "Doctor": ":material/stethoscope:", "Admin": ":material/admin_panel_settings:"}
     for col, (label, email, pw) in zip(cols, DEMO_ACCOUNTS):
         if col.button(label, key=f"demo_{label}", width="stretch", icon=icons[label]):
-            ok, msg = auth.login(email, pw)
-            if ok:
+            status, msg = auth.login(email, pw)
+            if status in ("ok", "2fa"):
                 st.rerun()
-            st.error(msg)
+            else:
+                st.error(msg)
     with st.expander("Demo credentials"):
         for label, email, pw in DEMO_ACCOUNTS:
             st.markdown(f"**{label}** · `{email}` · `{pw}`")
@@ -165,7 +192,7 @@ def render() -> None:
                 st.caption("Administrator: sign in and open **Data safety** to finish the set-up.")
         if not config.DEMO_MODE and active_admins() == 0:
             status = ensure_admin()
-            if status != "created":
+            if status not in ("created", "reactivated"):
                 hint = {
                     "missing": "Add ADMIN_EMAIL and ADMIN_PASSWORD in the app's Secrets, then reboot the app.",
                     "weak": "ADMIN_PASSWORD in Secrets is too weak: use 8+ characters with upper and lower case, "

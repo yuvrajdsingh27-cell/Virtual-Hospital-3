@@ -223,6 +223,9 @@ def render() -> None:
     )
     st.session_state["consult_appt"] = sel
     a = appts.get(sel)
+    if not a or a["doctor_id"] != user["id"]:   # never show or edit another doctor's consultation
+        st.error("You don't have access to this consultation.")
+        st.stop()
 
     pills = (ui.status_badge(a["status"]) + ui.badge(nice_dt(a["scheduled_at"]), "teal", "schedule")
              + ui.badge(config.CONSULT_MODES.get(a["mode"], a["mode"]), "indigo"))

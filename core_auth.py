@@ -51,25 +51,28 @@ def _note_failure() -> None:
     time.sleep(1.0)  # slows down password guessing
 
 
-def login(email: str, password: str) -> tuple[bool, str]:
+def login(email: str, password: str) -> tuple[str, str]:
+    """Check the password. Returns (status, message); status is "ok", "2fa" (code needed) or "error"."""
+    import core_twofactor as twofactor
+
     email = (email or "").strip().lower()[:254]
     password = password or ""
     wait = _session_blocked()
     if wait:
-        return False, f"Too many sign-in attempts. Please wait {wait} min and try again."
+        return "error", f"Too many sign-in attempts. Please wait {wait} min and try again."
     if not email or not password or len(password) > config.MAX_PASSWORD_LEN:
         _note_failure()
-        return False, GENERIC_LOGIN_ERROR
+        return "error", GENERIC_LOGIN_ERROR
     user = db.query_one("SELECT * FROM users WHERE email=?", (email,))
     if not user:
         burn_time(password)  # same delay as a real check, so emails can't be probed
         _note_failure()
-        return False, GENERIC_LOGIN_ERROR
+        return "error", GENERIC_LOGIN_ERROR
     locked = parse(user["locked_until"])
     if locked and locked > now():
         mins = int((locked - now()).total_seconds() // 60) + 1
         _note_failure()
-        return False, f"Too many failed attempts. Try again in {mins} min."
+        return "error", f"Too many failed attempts. Try again in {mins} min."
     if not verify_password(password, user["password_hash"]):
         failed = user["failed_logins"] + 1
         lock = None
@@ -80,16 +83,56 @@ def login(email: str, password: str) -> tuple[bool, str]:
         audit(user["id"], "login_failed", email)
         _note_failure()
         if lock:
-            return False, f"Too many failed attempts. Try again in {config.LOCKOUT_MINUTES} min."
-        return False, GENERIC_LOGIN_ERROR
+            return "error", f"Too many failed attempts. Try again in {config.LOCKOUT_MINUTES} min."
+        return "error", GENERIC_LOGIN_ERROR
     if not user["is_active"]:
-        return False, "This account has been deactivated. Contact support."
+        return "error", "This account has been deactivated. Contact support."
     if user["role"] != "admin" and not db.setup_complete():
-        return False, "The portal isn't open yet. Please try again soon."
-    new_hash = hash_password(password) if needs_rehash(user["password_hash"]) else user["password_hash"]
+        return "error", "The portal isn't open yet. Please try again soon."
+    rehash = hash_password(password) if needs_rehash(user["password_hash"]) else None
+    if twofactor.is_enabled(user):
+        # password was right, but we don't sign in until the 6-digit code is verified
+        st.session_state["_pending_2fa"] = {"uid": user["id"], "exp": time.time() + 300, "rehash": rehash}
+        return "2fa", "Enter the 6-digit code from your authenticator app."
+    _finalize_login(user, rehash)
+    return "ok", f"Welcome back, {user['full_name'].split()[0]}!"
+
+
+def complete_2fa(code: str) -> tuple[str, str]:
+    """Second step of sign-in: verify the authenticator code (or a backup code)."""
+    import core_twofactor as twofactor
+
+    p = st.session_state.get("_pending_2fa")
+    if not p or p.get("exp", 0) < time.time():
+        st.session_state.pop("_pending_2fa", None)
+        return "error", "Your sign-in timed out. Please enter your email and password again."
+    if _session_blocked():
+        return "error", "Too many attempts. Please wait a few minutes and start again."
+    user = db.query_one("SELECT * FROM users WHERE id=?", (p["uid"],))
+    if not user or not user["is_active"]:
+        st.session_state.pop("_pending_2fa", None)
+        return "error", "Please sign in again."
+    if twofactor.check(user, code):
+        _finalize_login(user, p.get("rehash"))
+        return "ok", f"Welcome back, {user['full_name'].split()[0]}!"
+    _note_failure()
+    audit(user["id"], "2fa_failed")
+    return "error", "That code didn't match. Try again, or use one of your backup codes."
+
+
+def pending_2fa() -> bool:
+    p = st.session_state.get("_pending_2fa")
+    return bool(p and p.get("exp", 0) >= time.time())
+
+
+def cancel_2fa() -> None:
+    st.session_state.pop("_pending_2fa", None)
+
+
+def _finalize_login(user: dict, rehash: str | None = None) -> None:
     db.execute(
         "UPDATE users SET failed_logins=0, locked_until=NULL, last_login=?, password_hash=? WHERE id=?",
-        (stamp(), new_hash, user["id"]),
+        (stamp(), rehash or user["password_hash"], user["id"]),
     )
     audit(user["id"], "login", user["role"])
     # fresh session on sign-in: nothing from before the login carries over
@@ -97,14 +140,18 @@ def login(email: str, password: str) -> tuple[bool, str]:
         del st.session_state[key]
     st.session_state["user_id"] = user["id"]
     st.session_state["_last_seen"] = time.time()
-    return True, f"Welcome back, {user['full_name'].split()[0]}!"
+    st.session_state["_login_at"] = time.time()
 
 
 def check_idle() -> bool:
-    """Sign out a user who has been inactive too long. Returns True if they were signed out."""
+    """Sign out a user who has been idle too long, or whose session is simply too old."""
     t = time.time()
+    uid = st.session_state.get("user_id")
     last = st.session_state.get("_last_seen")
-    if st.session_state.get("user_id") and last and t - last > config.IDLE_TIMEOUT_MINUTES * 60:
+    started = st.session_state.get("_login_at", last)
+    too_idle = last and t - last > config.IDLE_TIMEOUT_MINUTES * 60
+    too_old = started and t - started > config.SESSION_MAX_HOURS * 3600
+    if uid and (too_idle or too_old):
         logout()
         st.session_state["_timed_out"] = True
         return True

@@ -159,6 +159,12 @@ def _require_admin(admin_id: int) -> None:
 
 def set_active(admin_id: int, user_id: int, active: bool) -> None:
     _require_admin(admin_id)
+    if not active:
+        target = db.query_one("SELECT role FROM users WHERE id=?", (user_id,))
+        from core_seed import active_admins
+
+        if target and target["role"] == "admin" and active_admins() <= 1:
+            raise ValueError("You can't deactivate the last administrator.")
     db.execute("UPDATE users SET is_active=? WHERE id=?", (1 if active else 0, user_id))
     audit(admin_id, "user_activated" if active else "user_deactivated", f"user #{user_id}")
 

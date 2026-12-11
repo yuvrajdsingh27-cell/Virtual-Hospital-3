@@ -217,6 +217,8 @@ def reschedule(appt_id: int, by_user: dict, new_when: datetime) -> tuple[bool, s
     appt = get(appt_id)
     if not appt or appt["status"] not in ACTIVE:
         return False, "This appointment can't be rescheduled."
+    if by_user["id"] not in (appt["patient_id"], appt["doctor_id"]) and by_user["role"] != "admin":
+        return False, "Not allowed."
     if new_when <= now():
         return False, "Please choose a future time."
     try:

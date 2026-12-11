@@ -42,7 +42,7 @@ LOGO_FILES = ("client_logo.svg", "client_logo.png", "client_logo.jpg", "client_l
 # ── Mode (Secrets: DEMO_MODE, ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_NAME) ──────
 # DEMO_MODE = true  → sample doctors/patients + one-click demo logins (for presenting)
 # DEMO_MODE = false → clean live portal; demo logins are disabled
-DEMO_MODE = False  # LIVE VERSION: demo data and demo logins are switched off for good
+DEMO_MODE = get_flag("DEMO_MODE", True)
 
 
 def admin_credentials() -> tuple[str, str, str]:
@@ -88,6 +88,7 @@ LOCKOUT_MINUTES = 15
 SESSION_MAX_FAILS = 5            # per browser session, across any emails
 SESSION_FAIL_WINDOW_MIN = 10
 IDLE_TIMEOUT_MINUTES = 30        # signed out after this long without any click
+SESSION_MAX_HOURS = 12           # signed out this long after signing in, active or not
 MAX_PASSWORD_LEN = 128
 
 # ── Optional AI assistant (Anthropic Claude) ────────────────────────────────

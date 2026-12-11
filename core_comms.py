@@ -1,16 +1,51 @@
 """Messaging, notifications and the audit trail."""
 from __future__ import annotations
 
+import hashlib
+
 import core_db as db
 from core_timeutil import stamp
 
+GENESIS_HASH = "0" * 64
 
-# ── Audit ───────────────────────────────────────────────────────────────────
+
+def _row_hash(prev: str, user_id, action: str, details: str, created_at: str) -> str:
+    """Each audit row is sealed with the previous row's hash, so altering or deleting any past
+    row breaks the chain and is detectable. (SHA-256 — safe against quantum attacks too.)"""
+    payload = f"{prev}|{user_id if user_id is not None else ''}|{action}|{details or ''}|{created_at}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+# ── Audit (tamper-evident chain) ────────────────────────────────────────────
 def audit(user_id: int | None, action: str, details: str = "") -> None:
-    db.execute(
-        "INSERT INTO audit_log (user_id, action, details, created_at) VALUES (?,?,?,?)",
-        (user_id, action, details, stamp()),
-    )
+    ts = stamp()
+    with db.get_conn() as conn:
+        last = conn.execute("SELECT row_hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
+        prev = (last["row_hash"] if isinstance(last, dict) else last[0]) if last else GENESIS_HASH
+        prev = prev or GENESIS_HASH
+        h = _row_hash(prev, user_id, action, details, ts)  # over the plain text, before encryption
+        conn.execute(
+            "INSERT INTO audit_log (user_id, action, details, prev_hash, row_hash, created_at) VALUES (?,?,?,?,?,?)",
+            (user_id, action, details, prev, h, ts),
+        )
+
+
+def verify_audit_chain() -> tuple[bool, int, int | None]:
+    """Recompute the whole chain. Returns (intact, rows_checked, first_broken_id)."""
+    rows = db.query("SELECT id, user_id, action, details, prev_hash, row_hash, created_at FROM audit_log ORDER BY id")
+    prev = None
+    checked = 0
+    for r in rows:
+        if not r["row_hash"]:
+            continue  # legacy row written before the chain existed (e.g. seed data) — nothing to verify
+        if prev is None:
+            prev = r["prev_hash"] or GENESIS_HASH  # anchor the chain at the first sealed row
+        expect = _row_hash(prev, r["user_id"], r["action"], r["details"], r["created_at"])
+        if r["prev_hash"] != prev or r["row_hash"] != expect:
+            return False, checked, r["id"]
+        prev = r["row_hash"]
+        checked += 1
+    return True, checked, None
 
 
 # ── Notifications ───────────────────────────────────────────────────────────

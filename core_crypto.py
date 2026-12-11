@@ -33,6 +33,7 @@ SENSITIVE: dict[str, tuple[str, tuple[str, ...]]] = {
     "messages": ("id", ("body",)),
     "notifications": ("id", ("title", "body")),
     "audit_log": ("id", ("details",)),
+    "users": ("id", ("totp_secret",)),
 }
 BLOB_COLUMNS = {("records", "data")}
 

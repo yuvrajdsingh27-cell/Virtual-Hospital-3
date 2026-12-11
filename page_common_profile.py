@@ -114,6 +114,70 @@ def _security(user: dict) -> None:
                         st.caption(f"Strength: {password_strength(new)[1]}")
 
 
+def _two_factor(user: dict) -> None:
+    import core_twofactor as twofactor
+
+    with ui.card("twofa"):
+        st.markdown("#### Two-step login")
+        on = twofactor.is_enabled(user)
+        if on:
+            left = twofactor.backup_codes_left(user)
+            st.success("Two-step login is ON. A code from your authenticator app is needed at every sign-in.",
+                       icon=":material/verified_user:")
+            st.caption(f"Backup codes remaining: {left}")
+            c1, c2 = st.columns(2)
+            if c1.button("Show new backup codes", icon=":material/password:", width="stretch"):
+                st.session_state["fresh_backup"] = twofactor.regenerate_backup_codes(user["id"])
+            if st.session_state.get("fresh_backup"):
+                st.warning("Save these somewhere safe. Each works once. The old codes no longer work.",
+                           icon=":material/key:")
+                st.code("\n".join(st.session_state["fresh_backup"]))
+            with c2.popover("Turn off two-step", icon=":material/gpp_bad:", width="stretch"):
+                st.caption("This makes your account rely on the password alone.")
+                if st.button("Confirm turn off", type="primary"):
+                    twofactor.disable(user["id"])
+                    st.session_state.pop("fresh_backup", None)
+                    st.toast("Two-step login turned off")
+                    st.rerun()
+            return
+
+        st.caption("Add a second step at login: a 6-digit code from a free app such as Google Authenticator, "
+                   "Microsoft Authenticator or Authy. Strongly recommended for this account.")
+        if "twofa_setup_secret" not in st.session_state:
+            if st.button("Set up two-step login", type="primary", icon=":material/add_moderator:"):
+                st.session_state["twofa_setup_secret"] = twofactor.begin_setup(user["id"])
+                st.rerun()
+            return
+
+        secret = st.session_state["twofa_setup_secret"]
+        uri = twofactor.provisioning_uri(secret, user["email"])
+        st.markdown("**1.** Scan this with your authenticator app:")
+        ui.html_block(f'<div style="background:#fff;padding:10px;border-radius:12px;display:inline-block">'
+                      f'{twofactor.qr_svg(uri)}</div>')
+        st.caption("Can't scan? Type this key into the app instead:")
+        st.code(secret)
+        st.markdown("**2.** Enter the 6-digit code the app shows:")
+        with st.form("twofa_enable", clear_on_submit=False, border=False):
+            code = st.text_input("6-digit code", max_chars=6, placeholder="123456")
+            c1, c2 = st.columns([2, 1])
+            go = c1.form_submit_button("Turn on two-step login", type="primary", icon=":material/verified:")
+            cancel = c2.form_submit_button("Cancel")
+        if cancel:
+            st.session_state.pop("twofa_setup_secret", None)
+            st.rerun()
+        if go:
+            ok, msg, codes = twofactor.enable(user["id"], secret, code)
+            if ok:
+                st.session_state.pop("twofa_setup_secret", None)
+                st.session_state["fresh_backup"] = codes
+                st.success("Two-step login is on. Save your backup codes below — each works once if you lose your phone.",
+                           icon=":material/verified_user:")
+                st.code("\n".join(codes))
+                st.caption("These are shown only now. Store them somewhere safe before leaving this page.")
+            else:
+                st.error(msg)
+
+
 def render() -> None:
     user = nav.require_user()
     ui.page_header("Profile & settings", "Manage your details, medical information and security.", "manage_accounts")
@@ -129,3 +193,5 @@ def render() -> None:
             _doctor(user)
     with right:
         _security(user)
+        if user["role"] in ("admin", "doctor"):
+            _two_factor(user)

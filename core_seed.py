@@ -494,7 +494,11 @@ def ensure_admin() -> str:
         return "invalid"
     if password_issues(password):
         return "weak"
-    if db.query_one("SELECT id FROM users WHERE email=?", (email,)):
+    existing = db.query_one("SELECT id, is_active FROM users WHERE email=?", (email,))
+    if existing:
+        if not existing["is_active"]:  # a reboot always restores admin access to the clinic
+            db.execute("UPDATE users SET is_active=1, failed_logins=0, locked_until=NULL WHERE id=?", (existing["id"],))
+            return "reactivated"
         return "exists"
     db.execute(
         """INSERT INTO users (role, full_name, email, password_hash, avatar_color, created_at)

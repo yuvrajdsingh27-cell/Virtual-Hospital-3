@@ -106,7 +106,7 @@ def verification_page() -> None:
 def appointments_page() -> None:
     admin = nav.require_user("admin")
     ui.page_header("All appointments", "Monitor bookings across the platform.", "event_note")
-    df = appts.all_appointments_frame()
+    df = appts.all_appointments_frame().drop(columns=["reason"], errors="ignore")  # keep patients' symptoms private
     c1, c2, c3 = st.columns([1.4, 1.4, 2])
     if c3.toggle("Only unpaid bookings", key="adm_unpaid"):
         df = df[df["payment_status"] == "pending"]
@@ -154,6 +154,15 @@ def appointments_page() -> None:
 def audit_page() -> None:
     nav.require_user("admin")
     ui.page_header("Audit log", "Every sign-in, booking and clinical action — traceable.", "policy")
+    from core_comms import verify_audit_chain
+
+    intact, checked, broken = verify_audit_chain()
+    if intact:
+        st.success(f"Tamper-check passed — {checked} sealed entries, each locked to the one before it.",
+                   icon=":material/verified_user:")
+    else:
+        st.error(f"⚠️ The audit log was altered at entry #{broken}. Someone changed the database directly. "
+                 "Restore from a trusted backup and investigate.", icon=":material/gpp_bad:")
     df = analytics.audit_frame()
     c1, c2 = st.columns([1.5, 2])
     actions = c1.multiselect("Action", sorted(df["action"].unique()), placeholder="All actions")

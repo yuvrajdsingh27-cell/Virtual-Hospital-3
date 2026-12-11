@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS users (
     failed_logins   INTEGER NOT NULL DEFAULT 0,
     locked_until    TEXT,
     last_login      TEXT,
+    totp_secret     TEXT,
+    totp_enabled    INTEGER NOT NULL DEFAULT 0,
+    backup_codes    TEXT,
     created_at      TEXT NOT NULL
 );
 
@@ -224,6 +227,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     user_id    INTEGER,
     action     TEXT NOT NULL,
     details    TEXT,
+    prev_hash  TEXT,
+    row_hash   TEXT,
     created_at TEXT NOT NULL
 );
 """
@@ -496,6 +501,22 @@ def set_meta(key: str, value: str) -> None:
 
 
 # ── Start-up ────────────────────────────────────────────────────────────────
+_NEW_COLUMNS = {
+    "users": [("totp_secret", "TEXT"), ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"), ("backup_codes", "TEXT")],
+    "audit_log": [("prev_hash", "TEXT"), ("row_hash", "TEXT")],
+}
+
+
+def _migrate() -> None:
+    """Add columns introduced in later versions to an existing database. Safe to run every start-up."""
+    for table, cols in _NEW_COLUMNS.items():
+        with get_conn() as conn:
+            have = _table_columns(conn, table)
+            for name, decl in cols:
+                if name not in have:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
 def init_db() -> None:
     """Create tables; load demo data (demo mode) or lock demo accounts (live mode); create the admin from Secrets;
     encrypt any health data still stored as plain text."""
@@ -511,6 +532,7 @@ def init_db() -> None:
         with get_conn() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
+    _migrate()
     if config.DEMO_MODE:
         if scalar("SELECT COUNT(*) FROM users") == 0:
             seed_demo()
@@ -519,6 +541,9 @@ def init_db() -> None:
     ensure_admin()
     if crypto.enabled():
         crypto.encrypt_existing()
+    from core_twofactor import maybe_reset_all
+
+    maybe_reset_all()
 
 
 # ── Backup & restore ────────────────────────────────────────────────────────
@@ -570,6 +595,15 @@ def backup_manifest(data: bytes) -> dict:
         return json.loads(zf.read("manifest.json"))
 
 
+def _table_columns(conn, table: str) -> set[str]:
+    """Real column names of a table, used to reject unexpected keys from an uploaded backup."""
+    if backend() == "postgres":
+        rows = conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name=?", (table,)).fetchall()
+        return {r["column_name"] for r in rows}
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r["name"] for r in rows}
+
+
 def restore_backup(data: bytes) -> dict:
     """Replace ALL data with the backup's contents (one transaction: all or nothing)."""
     import base64
@@ -589,7 +623,10 @@ def restore_backup(data: bytes) -> dict:
             rows = tables.get(table, [])
             if not rows:
                 continue
-            cols = list(rows[0].keys())
+            known = _table_columns(conn, table)
+            cols = [c for c in rows[0].keys() if c in known]  # ignore anything not a real column
+            if not cols:
+                raise ValueError(f"Backup file has no valid columns for '{table}'.")
             sql = f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"
             conn.executemany(sql, [
                 tuple(base64.b64decode(v["$b64"]) if isinstance(v, dict) and "$b64" in v else v

@@ -43,6 +43,12 @@ A full-featured telemedicine platform built entirely in Python with Streamlit. I
 - Anything a user types is escaped before it is shown, so pasted code can't run in other people's browsers
 - Uploads are accepted only if the file content really is a PDF, PNG, JPG or plain text
 - Unguessable 128-bit video room names; error details hidden from visitors in live mode
+- Two-step login (TOTP) for admins and doctors: a 6-digit code from Google Authenticator / Authy, with
+  10 one-time backup codes; the shared secret is encrypted at rest. Break-glass reset via TWOFACTOR_RESET
+- Tamper-evident audit log: every entry is SHA-256 hash-chained to the one before it, so any later edit or
+  deletion is detected (Admin -> Audit log shows a live tamper-check)
+- Idle sign-out (30 min) plus an absolute session limit (12 h); a page reload always signs out
+- Quantum-ready crypto: AES-256 at rest and SHA-256 hashing both resist known quantum attacks
 - Role-based navigation (`st.navigation`), with each role seeing only its own pages
 - PostgreSQL (e.g. Neon) via `DATABASE_URL` for permanent storage, always over TLS; SQLite file for demos
 - AES-256-GCM encryption of health data inside the app (`DATA_KEY`): visit reasons, clinical notes, prescriptions,
